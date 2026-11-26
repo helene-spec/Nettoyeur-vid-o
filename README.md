@@ -28,6 +28,10 @@ Ouvre ensuite http://localhost:8080 et dépose tes vidéos dans la page. Pour ch
 montre ce qu'il a retiré (« voir le détail ») et propose la copie nettoyée au téléchargement
 (`vacances.mp4` → `vacances-propre.mp4`).
 
+Le champ **« Nombre de copies de chaque vidéo »** (1 à 50) permet d'obtenir plusieurs copies
+nettoyées de chaque vidéo : elles sont alors réunies dans un fichier ZIP (`vacances-propre-1.mp4`,
+`vacances-propre-2.mp4`…). « Tout télécharger » met toutes les vidéos dans un seul ZIP (4 Go maximum).
+
 ## Mise en ligne
 
 Le site est publié gratuitement avec GitHub Pages : https://helene-spec.github.io/Nettoyeur-vid-o/
@@ -54,6 +58,7 @@ Le site ne charge rien depuis d'autres sites et n'envoie aucune donnée.
 |---|---|
 | `public/index.html` | La page |
 | `public/app.js` | Lecture et nettoyage des vidéos avec FFmpeg, affichage des résultats |
+| `public/zip.js` | Création des fichiers ZIP dans le navigateur |
 | `public/style.css` | Le design (clair et sombre) |
 | `scripts/copier-ffmpeg.js` | Copie FFmpeg dans `public/vendor` (lancé par `npm install`) |
 | `.github/workflows/mise-en-ligne.yml` | Mise en ligne automatique sur GitHub Pages |

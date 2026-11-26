@@ -1,6 +1,7 @@
 // Nettoyeur vidéo : tout se passe dans le navigateur avec FFmpeg (version WebAssembly).
 // Les vidéos ne sont jamais envoyées : elles sont lues sur place, nettoyées, puis proposées au téléchargement.
 import { FFmpeg } from './vendor/ffmpeg/index.js';
+import { creerZip } from './zip.js';
 
 const EXTENSIONS = ['mp4', 'mov', 'm4v', '3gp', 'mkv', 'webm', 'avi'];
 const FASTSTART = ['mp4', 'mov', 'm4v', '3gp'];
@@ -134,7 +135,79 @@ async function nettoyer(fichier, ext) {
 // ---------- Interface ----------
 const taille = (o) => (o >= 1024 ** 3 ? `${(o / 1024 ** 3).toFixed(1)} Go` : o >= 1024 ** 2 ? `${(o / 1024 ** 2).toFixed(1)} Mo` : `${Math.max(1, Math.round(o / 1024))} Ko`);
 const extension = (nom) => nom.includes('.') ? nom.split('.').pop().toLowerCase() : '';
-const nomPropre = (nom) => nom.replace(/(\.[^.]+)?$/, (ext) => `-propre${ext}`);
+const nomPropre = (nom, numero = 0) => nom.replace(/(\.[^.]+)?$/, (ext) => `-propre${numero ? `-${numero}` : ''}${ext}`);
+const sansExtension = (nom) => nom.replace(/\.[^.]+$/, '');
+
+// ---------- Nombre de copies ----------
+const champCopies = $('copies');
+const nbCopies = () => Math.min(50, Math.max(1, Math.round(Number(champCopies.value)) || 1));
+
+function majCopies() {
+  const n = nbCopies();
+  $('copies-aide').textContent = n === 1
+    ? 'Une seule copie nettoyée par vidéo.'
+    : `${n} copies nettoyées de chaque vidéo, réunies dans un fichier ZIP (vacances-propre-1.mp4, vacances-propre-2.mp4…).`;
+  for (const el of elements) if (el.blob) majLien(el);
+  majBoutons();
+}
+champCopies.addEventListener('input', majCopies);
+champCopies.addEventListener('change', () => { champCopies.value = nbCopies(); majCopies(); });
+$('moins').addEventListener('click', () => { champCopies.value = nbCopies() - 1; majCopies(); });
+$('plus').addEventListener('click', () => { champCopies.value = nbCopies() + 1; majCopies(); });
+
+// Les copies d'une vidéo (ou de plusieurs) : [{ nom, blob }]
+function copies(els) {
+  const n = nbCopies();
+  const pris = new Set();
+  const out = [];
+  for (const el of els) {
+    for (let i = 1; i <= n; i++) {
+      let nom = nomPropre(el.nom, n > 1 ? i : 0);
+      for (let k = 2; pris.has(nom.toLowerCase()); k++) nom = nomPropre(`${sansExtension(el.nom)} (${k})${el.nom.slice(sansExtension(el.nom).length)}`, n > 1 ? i : 0);
+      pris.add(nom.toLowerCase());
+      out.push({ nom, blob: el.blob });
+    }
+  }
+  return out;
+}
+
+function enregistrer(blob, nom) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nom;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function telechargerZip(els, nomZip, bouton) {
+  const texte = bouton.textContent;
+  bouton.textContent = 'Préparation du ZIP…';
+  bouton.setAttribute('aria-disabled', 'true');
+  try {
+    enregistrer(await creerZip(copies(els)), nomZip);
+  } catch (err) {
+    console.error(err);
+    afficherEtat(err.message === 'trop_gros'
+      ? 'Le ZIP dépasserait 4 Go : baisse le nombre de copies ou télécharge les vidéos une par une.'
+      : 'Impossible de préparer le ZIP. Réessaie.', true);
+  } finally {
+    bouton.textContent = texte;
+    bouton.removeAttribute('aria-disabled');
+  }
+}
+
+// Bouton « Télécharger » d'une vidéo : lien direct pour une copie, ZIP au-delà
+function majLien(el) {
+  const lien = el.querySelector('.bouton');
+  const n = nbCopies();
+  lien.href = el.url;
+  lien.download = nomPropre(el.nom);
+  lien.textContent = n === 1 ? 'Télécharger' : `Télécharger ${n} copies`;
+  lien.hidden = false;
+}
 
 const elements = new Set();
 let file = Promise.resolve();
@@ -147,7 +220,12 @@ function afficherEtat(texte, erreur = false) {
 
 function majBoutons() {
   const prets = [...elements].filter((e) => e.url);
-  $('tout-telecharger').hidden = prets.length < 2;
+  const bouton = $('tout-telecharger');
+  bouton.hidden = prets.length < 2;
+  if (!bouton.hasAttribute('aria-disabled')) {
+    const n = nbCopies();
+    bouton.textContent = n === 1 ? 'Tout télécharger (ZIP)' : `Tout télécharger · ${prets.length * n} fichiers (ZIP)`;
+  }
   $('liste-zone').hidden = elements.size === 0;
 }
 
@@ -212,11 +290,17 @@ function ajouter(fichier) {
     try {
       const { avant, reste, blob } = await nettoyer(fichier, ext);
       if (!el.isConnected) return;
+      el.blob = blob;
+      el.nom = fichier.name;
       el.url = URL.createObjectURL(blob);
       const lien = el.querySelector('.bouton');
-      lien.href = el.url;
-      lien.download = nomPropre(fichier.name);
-      lien.hidden = false;
+      lien.addEventListener('click', (e) => {
+        if (nbCopies() === 1) return;
+        e.preventDefault();
+        if (lien.hasAttribute('aria-disabled')) return;
+        telechargerZip([el], `${sansExtension(el.nom)}-propre.zip`, lien);
+      });
+      majLien(el);
       el.querySelector('.video-detail').textContent =
         `${taille(fichier.size)} → ${taille(blob.size)} · ${avant.length ? 'nettoyée' : 'il n\'y avait rien à retirer'}`;
       remplirTableau(el, avant, reste);
@@ -271,12 +355,11 @@ window.addEventListener('drop', (e) => {
   recevoir(e.dataTransfer.files);
 });
 
-$('tout-telecharger').addEventListener('click', async () => {
-  for (const el of elements) {
-    if (!el.url) continue;
-    el.querySelector('.bouton').click();
-    await new Promise((r) => setTimeout(r, 400));
-  }
+// Tout dans un seul ZIP : les navigateurs bloquent souvent plusieurs téléchargements d'affilée
+$('tout-telecharger').addEventListener('click', (e) => {
+  const bouton = e.currentTarget;
+  if (bouton.hasAttribute('aria-disabled')) return;
+  telechargerZip([...elements].filter((el) => el.blob), 'videos-propres.zip', bouton);
 });
 
 $('vider').addEventListener('click', () => {

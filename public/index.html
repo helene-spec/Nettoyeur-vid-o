@@ -24,6 +24,16 @@
       <span class="depot-sous">ou clique pour les choisir · MP4, MOV, MKV, WebM, AVI…</span>
     </label>
 
+    <div class="copies">
+      <label for="copies">Nombre de copies de chaque vidéo</label>
+      <div class="compteur">
+        <button type="button" class="secondaire" id="moins" aria-label="Une copie de moins">−</button>
+        <input type="number" id="copies" min="1" max="50" value="1" inputmode="numeric">
+        <button type="button" class="secondaire" id="plus" aria-label="Une copie de plus">+</button>
+      </div>
+      <span class="copies-aide" id="copies-aide">Une seule copie nettoyée par vidéo.</span>
+    </div>
+
     <p class="confiance">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Rien n'est envoyé : tes vidéos sont traitées dans ton navigateur et ne quittent pas ton appareil.
