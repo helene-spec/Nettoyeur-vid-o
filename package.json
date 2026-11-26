@@ -1,0 +1,19 @@
+{
+  "name": "nettoyeur-video",
+  "version": "0.2.0",
+  "description": "Site qui retire les métadonnées des vidéos (GPS, téléphone, date…) directement dans le navigateur.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "postinstall": "node scripts/copier-ffmpeg.js",
+    "build": "node scripts/copier-ffmpeg.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@ffmpeg/core": "^0.12.10",
+    "@ffmpeg/ffmpeg": "^0.12.15"
+  }
+}

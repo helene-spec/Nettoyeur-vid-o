@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nettoyeur vidéo — retire le GPS et les métadonnées de tes vidéos</title>
+  <meta name="description" content="Retire la position GPS, le modèle du téléphone et la date de tes vidéos, sans perte de qualité. Tout se passe dans ton navigateur : rien n'est envoyé.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M11 9l12 7-12 7z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Nettoyeur vidéo</h1>
+      <p class="intro">Retire de tes vidéos la <strong>position GPS</strong>, le modèle du téléphone, la date
+        de tournage et les autres informations cachées, avant de les partager.
+        L'image et le son restent intacts.</p>
+    </header>
+
+    <label class="depot" id="depot">
+      <input type="file" id="choix" accept="video/*,.mp4,.mov,.m4v,.3gp,.mkv,.webm,.avi" multiple hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0l-5 5m5-5l5 5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="depot-titre">Dépose tes vidéos ici</span>
+      <span class="depot-sous">ou clique pour les choisir · MP4, MOV, MKV, WebM, AVI…</span>
+    </label>
+
+    <p class="confiance">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Rien n'est envoyé : tes vidéos sont traitées dans ton navigateur et ne quittent pas ton appareil.
+    </p>
+
+    <p class="etat" id="etat" hidden></p>
+
+    <section id="liste-zone" hidden>
+      <div class="liste-tete">
+        <h2>Tes vidéos</h2>
+        <div class="liste-actions">
+          <button type="button" class="secondaire" id="tout-telecharger" hidden>Tout télécharger</button>
+          <button type="button" class="secondaire" id="vider">Vider la liste</button>
+        </div>
+      </div>
+      <ul class="liste" id="liste"></ul>
+    </section>
+
+    <details class="faq">
+      <summary>Qu'est-ce qui est retiré ?</summary>
+      <p>Toutes les informations écrites dans le fichier en plus de l'image et du son : position GPS,
+        marque et modèle de l'appareil, dates, titre, commentaires, logiciel utilisé, chapitres, pistes
+        de données (où les iPhone rangent la position) et image de couverture.</p>
+      <p>Sont gardés : l'image, le son, les sous-titres et l'orientation de la vidéo. Rien n'est
+        réencodé, donc aucune perte de qualité, et la vidéo nettoyée pèse presque le même poids.</p>
+      <p>Ce que l'outil ne peut pas retirer : ce qui se voit ou s'entend <em>dans</em> la vidéo
+        (un panneau de rue, une voix…).</p>
+    </details>
+    <details class="faq">
+      <summary>Y a-t-il une limite de taille ?</summary>
+      <p>Comme tout se passe dans le navigateur, une vidéo peut faire jusqu'à environ 1,5 Go.
+        Sur téléphone, la limite est souvent plus basse.</p>
+    </details>
+  </main>
+
+  <template id="modele-video">
+    <li class="video">
+      <div class="video-ligne">
+        <div class="video-infos">
+          <span class="video-nom"></span>
+          <span class="video-detail"></span>
+        </div>
+        <span class="pastille"></span>
+        <a class="bouton" hidden>Télécharger</a>
+      </div>
+      <details class="video-meta" hidden>
+        <summary></summary>
+        <table><tbody></tbody></table>
+      </details>
+      <p class="video-alerte" hidden></p>
+    </li>
+  </template>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
