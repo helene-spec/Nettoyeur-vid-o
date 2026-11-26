@@ -28,6 +28,9 @@ jobs:
           node-version: 22
       # Installe FFmpeg (version navigateur) et le copie dans public/vendor
       - run: npm ci
+      # Numéro de version dans les liens : les navigateurs prennent tout de suite la nouvelle
+      # version du code au lieu de garder l'ancienne en cache
+      - run: sed -i "s/?v=dev/?v=${GITHUB_SHA::8}/g" public/index.html public/app.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,7 +1,7 @@
 // Nettoyeur vidéo : tout se passe dans le navigateur avec FFmpeg (version WebAssembly).
 // Les vidéos ne sont jamais envoyées : elles sont lues sur place, nettoyées, puis proposées au téléchargement.
 import { FFmpeg } from './vendor/ffmpeg/index.js';
-import { creerZip } from './zip.js';
+import { creerZip } from './zip.js?v=dev';
 
 const EXTENSIONS = ['mp4', 'mov', 'm4v', '3gp', 'mkv', 'webm', 'avi'];
 const FASTSTART = ['mp4', 'mov', 'm4v', '3gp'];
