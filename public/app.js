@@ -1,5 +1,5 @@
-// Nettoyeur vidéo : tout se passe dans le navigateur avec FFmpeg (version WebAssembly).
-// Les vidéos ne sont jamais envoyées : elles sont lues sur place, nettoyées, puis proposées au téléchargement.
+// Éditeur de métadonnées vidéo : tout se passe dans le navigateur avec FFmpeg (version WebAssembly).
+// Les vidéos ne sont jamais envoyées : elles sont lues sur place, modifiées, puis proposées au téléchargement.
 import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { creerZip } from './zip.js?v=dev';
 
@@ -7,9 +7,19 @@ const EXTENSIONS = ['mp4', 'mov', 'm4v', '3gp', 'mkv', 'webm', 'avi'];
 const FASTSTART = ['mp4', 'mov', 'm4v', '3gp'];
 const TAILLE_MAX = 1.5 * 1024 ** 3;
 
-// Étiquettes écrites par les logiciels eux-mêmes, qui ne disent rien sur la personne
-const INOFFENSIVES = new Set(['handler_name', 'vendor_id', 'duration', 'major_brand', 'minor_version', 'compatible_brands']);
-const VALEURS_INOFFENSIVES = /^(VideoHandler|SoundHandler|SubtitleHandler|\[0\]\[0\]\[0\]\[0\]|Lavf)$/;
+// Étiquettes techniques écrites par les logiciels : on ne les affiche pas
+const TECHNIQUES = new Set(['handler_name', 'vendor_id', 'duration', 'major_brand', 'minor_version', 'compatible_brands']);
+const VALEURS_TECHNIQUES = /^(VideoHandler|SoundHandler|SubtitleHandler|\[0\]\[0\]\[0\]\[0\])$/;
+
+// Champs modifiables : nom du champ dans la page → étiquette FFmpeg (et noms équivalents à la lecture)
+const CHAMPS = [
+  { id: 'title', cles: ['title'] },
+  { id: 'artist', cles: ['artist', 'author'] },
+  { id: 'creation_time', cles: ['creation_time', 'date'] },
+  { id: 'copyright', cles: ['copyright'] },
+  { id: 'description', cles: ['description', 'desc'] },
+  { id: 'comment', cles: ['comment'] },
+];
 
 // Noms lisibles des métadonnées les plus courantes
 const NOMS = [
@@ -19,13 +29,14 @@ const NOMS = [
   [/creation_?time|creationdate|(^|\.)date$/i, 'Date'],
   [/encoder|software|encoded_by/i, 'Logiciel'],
   [/^title$|\.title$/i, 'Titre'],
-  [/comment|description/i, 'Commentaire'],
-  [/artist|author|copyright/i, 'Auteur'],
+  [/^(artist|author)$/i, 'Auteur'],
+  [/^copyright$/i, 'Copyright'],
+  [/^(description|desc)$/i, 'Description'],
+  [/^comment$/i, 'Commentaire'],
 ];
 const nomLisible = (cle) => NOMS.find(([re]) => re.test(cle))?.[1] || cle;
 
 const $ = (id) => document.getElementById(id);
-const depot = $('depot');
 const liste = $('liste');
 const etat = $('etat');
 const modele = $('modele-video');
@@ -66,10 +77,12 @@ async function executer(args) {
   return { code, sortie: journal.join('\n') };
 }
 
-// Lit les métadonnées affichées par « ffmpeg -i » : [{ ou, cle, valeur }]
+class ErreurVideo extends Error {}
+
+// Lit les métadonnées affichées par « ffmpeg -i » : [{ ou, fichier, cle, valeur }]
 function analyserMetadonnees(texte) {
   if (/Invalid data found|moov atom not found|could not find codec|EBML header parsing failed/i.test(texte)) {
-    throw new Error('Fichier illisible : la vidéo est abîmée ou son format est inconnu.');
+    throw new ErreurVideo('Fichier illisible : la vidéo est abîmée ou son format est inconnu.');
   }
   const out = [];
   let ou = null;
@@ -89,8 +102,8 @@ function analyserMetadonnees(texte) {
     if (!dansBloc) continue;
     const m = ligne.match(/^\s*([^:]+?)\s*:\s?(.*)$/);
     if (indent <= indentBloc || !m) { dansBloc = false; continue; }
-    if (INOFFENSIVES.has(m[1].toLowerCase()) || VALEURS_INOFFENSIVES.test(m[2].trim())) continue;
-    out.push({ ou, cle: m[1], valeur: m[2] });
+    if (TECHNIQUES.has(m[1].toLowerCase()) || VALEURS_TECHNIQUES.test(m[2].trim())) continue;
+    out.push({ ou, fichier: ou === 'Fichier', cle: m[1], valeur: m[2] });
   }
   return out;
 }
@@ -100,53 +113,80 @@ async function lireMetadonnees(chemin) {
   return analyserMetadonnees(sortie);
 }
 
-// Nettoie un fichier et renvoie { avant, reste, blob }
-async function nettoyer(fichier, ext) {
+// Donne accès au fichier choisi à FFmpeg le temps d'une opération (sans le copier en mémoire)
+async function avecFichier(fichier, action) {
   await chargerFFmpeg();
   await ffmpeg.mount('WORKERFS', { files: [fichier] }, '/entree');
-  const entree = `/entree/${fichier.name}`;
-  const sortie = `/propre.${ext}`;
   try {
-    const avant = await lireMetadonnees(entree);
-    const { code, sortie: log } = await executer([
-      '-hide_banner', '-nostdin', '-y', '-i', entree,
-      // Image, son et sous-titres seulement : pas de pistes de données (GPS des iPhone),
-      // de chapitres, de pièces jointes ni d'image de couverture.
-      '-map', '0:V', '-map', '0:a?', '-map', '0:s?',
-      '-map_metadata', '-1', '-map_chapters', '-1',
-      '-c', 'copy',
-      '-fflags', '+bitexact', '-flags:v', '+bitexact', '-flags:a', '+bitexact',
-      ...(FASTSTART.includes(ext) ? ['-movflags', '+faststart'] : []),
-      sortie,
-    ]);
-    if (code !== 0) {
-      console.error(log);
-      throw new Error('Le nettoyage a échoué : cette vidéo utilise peut-être un format particulier.');
-    }
-    const reste = await lireMetadonnees(sortie);
-    const donnees = await ffmpeg.readFile(sortie);
-    return { avant, reste, blob: new Blob([donnees], { type: fichier.type || `video/${ext === 'mov' ? 'quicktime' : ext}` }) };
+    return await action(`/entree/${fichier.name}`);
   } finally {
-    await ffmpeg.deleteFile(sortie).catch(() => {});
     await ffmpeg.unmount('/entree').catch(() => {});
   }
 }
 
-// ---------- Interface ----------
+const analyser = (fichier) => avecFichier(fichier, lireMetadonnees);
+
+// Écrit une copie de la vidéo avec les métadonnées modifiées. `changements` : { cle: valeur }
+// (valeur vide = l'information est retirée). Tout le reste est gardé tel quel.
+async function modifier(fichier, ext, changements) {
+  return avecFichier(fichier, async (entree) => {
+    const sortie = `/modifiee.${ext}`;
+    const options = Object.entries(changements).flatMap(([cle, valeur]) => ['-metadata', `${cle}=${valeur}`]);
+    const essai = (pistes) => executer([
+      '-hide_banner', '-nostdin', '-y', '-i', entree,
+      ...pistes,
+      '-map_metadata', '0',
+      '-c', 'copy',
+      ...options,
+      ...(FASTSTART.includes(ext) ? ['-movflags', '+faststart+use_metadata_tags'] : []),
+      sortie,
+    ]);
+    try {
+      // Toutes les pistes ; si le format refuse certaines pistes annexes, on garde image, son et sous-titres
+      let { code, sortie: log } = await essai(['-map', '0']);
+      if (code !== 0) ({ code, sortie: log } = await essai(['-map', '0:V', '-map', '0:a?', '-map', '0:s?']));
+      if (code !== 0) {
+        console.error(log);
+        throw new ErreurVideo('La modification a échoué : cette vidéo utilise peut-être un format particulier.');
+      }
+      const meta = await lireMetadonnees(sortie);
+      const donnees = await ffmpeg.readFile(sortie);
+      return { meta, blob: new Blob([donnees], { type: fichier.type || `video/${ext === 'mov' ? 'quicktime' : ext}` }) };
+    } finally {
+      await ffmpeg.deleteFile(sortie).catch(() => {});
+    }
+  });
+}
+
+// ---------- Outils ----------
 const taille = (o) => (o >= 1024 ** 3 ? `${(o / 1024 ** 3).toFixed(1)} Go` : o >= 1024 ** 2 ? `${(o / 1024 ** 2).toFixed(1)} Mo` : `${Math.max(1, Math.round(o / 1024))} Ko`);
 const extension = (nom) => nom.includes('.') ? nom.split('.').pop().toLowerCase() : '';
-const nomPropre = (nom, numero = 0) => nom.replace(/(\.[^.]+)?$/, (ext) => `-propre${numero ? `-${numero}` : ''}${ext}`);
+const nomModifie = (nom, numero = 0) => nom.replace(/(\.[^.]+)?$/, (ext) => `-modifiee${numero ? `-${numero}` : ''}${ext}`);
 const sansExtension = (nom) => nom.replace(/\.[^.]+$/, '');
 
+// Dates : FFmpeg utilise l'heure universelle (2026-11-01T10:00:00.000000Z), le champ de la page l'heure locale
+function versChampDate(valeur) {
+  const d = new Date(valeur);
+  if (!valeur || Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+const depuisChampDate = (valeur) => (valeur ? new Date(valeur).toISOString().replace(/\.\d{3}Z$/, '.000000Z') : '');
+
+// Une file d'attente : FFmpeg traite une vidéo à la fois
+let file = Promise.resolve();
+const enFile = (tache) => (file = file.then(tache, tache));
+
 // ---------- Nombre de copies ----------
+const elements = new Set();
 const champCopies = $('copies');
 const nbCopies = () => Math.min(50, Math.max(1, Math.round(Number(champCopies.value)) || 1));
 
 function majCopies() {
   const n = nbCopies();
   $('copies-aide').textContent = n === 1
-    ? 'Une seule copie nettoyée par vidéo.'
-    : `${n} copies nettoyées de chaque vidéo, réunies dans un fichier ZIP (vacances-propre-1.mp4, vacances-propre-2.mp4…).`;
+    ? 'Une seule copie par vidéo.'
+    : `${n} copies identiques de chaque vidéo, réunies dans un fichier ZIP (vacances-modifiee-1.mp4, vacances-modifiee-2.mp4…).`;
   for (const el of elements) if (el.blob) majLien(el);
   majBoutons();
 }
@@ -162,8 +202,8 @@ function copies(els) {
   const out = [];
   for (const el of els) {
     for (let i = 1; i <= n; i++) {
-      let nom = nomPropre(el.nom, n > 1 ? i : 0);
-      for (let k = 2; pris.has(nom.toLowerCase()); k++) nom = nomPropre(`${sansExtension(el.nom)} (${k})${el.nom.slice(sansExtension(el.nom).length)}`, n > 1 ? i : 0);
+      let nom = nomModifie(el.nom, n > 1 ? i : 0);
+      for (let k = 2; pris.has(nom.toLowerCase()); k++) nom = nomModifie(`${sansExtension(el.nom)} (${k})${el.nom.slice(sansExtension(el.nom).length)}`, n > 1 ? i : 0);
       pris.add(nom.toLowerCase());
       out.push({ nom, blob: el.blob });
     }
@@ -199,19 +239,7 @@ async function telechargerZip(els, nomZip, bouton) {
   }
 }
 
-// Bouton « Télécharger » d'une vidéo : lien direct pour une copie, ZIP au-delà
-function majLien(el) {
-  const lien = el.querySelector('.bouton');
-  const n = nbCopies();
-  lien.href = el.url;
-  lien.download = nomPropre(el.nom);
-  lien.textContent = n === 1 ? 'Télécharger' : `Télécharger ${n} copies`;
-  lien.hidden = false;
-}
-
-const elements = new Set();
-let file = Promise.resolve();
-
+// ---------- Interface ----------
 function afficherEtat(texte, erreur = false) {
   etat.hidden = !texte;
   etat.textContent = texte || '';
@@ -219,7 +247,7 @@ function afficherEtat(texte, erreur = false) {
 }
 
 function majBoutons() {
-  const prets = [...elements].filter((e) => e.url);
+  const prets = [...elements].filter((e) => e.blob);
   const bouton = $('tout-telecharger');
   bouton.hidden = prets.length < 2;
   if (!bouton.hasAttribute('aria-disabled')) {
@@ -235,34 +263,85 @@ function pastille(el, texte, classe = '') {
   p.className = `pastille ${classe}`;
 }
 
-function remplirTableau(el, avant, reste) {
+function alerte(el, texte) {
+  const a = el.querySelector('.video-alerte');
+  a.textContent = texte || '';
+  a.hidden = !texte;
+}
+
+// Bouton « Télécharger » d'une vidéo : lien direct pour une copie, ZIP au-delà
+function majLien(el) {
+  const lien = el.querySelector('.bouton');
+  const n = nbCopies();
+  lien.href = el.url;
+  lien.download = nomModifie(el.nom);
+  lien.textContent = n === 1 ? 'Télécharger' : `Télécharger ${n} copies`;
+  lien.hidden = false;
+}
+
+// Tableau de toutes les informations du fichier
+function remplirTableau(el, meta) {
   const details = el.querySelector('.video-meta');
   const corps = details.querySelector('tbody');
   corps.replaceChildren();
-  const restants = new Set(reste.map((m) => `${m.ou}|${m.cle}`));
-  for (const m of avant) {
+  for (const m of meta) {
     const tr = document.createElement('tr');
-    const garde = restants.has(`${m.ou}|${m.cle}`);
     for (const texte of [m.ou, nomLisible(m.cle), m.valeur]) {
       const td = document.createElement('td');
-      if (texte === m.valeur && !garde) {
-        const s = document.createElement('s');
-        s.textContent = texte;
-        td.append(s);
-      } else td.textContent = texte;
+      td.textContent = texte;
       tr.append(td);
     }
     tr.title = m.cle;
     corps.append(tr);
   }
-  const gps = avant.some((m) => nomLisible(m.cle) === 'Position GPS');
-  details.querySelector('summary').textContent =
-    `${avant.length} information${avant.length > 1 ? 's' : ''} retirée${avant.length > 1 ? 's' : ''}${gps ? ', dont la position GPS' : ''} — voir le détail`;
-  details.hidden = avant.length === 0;
+  details.querySelector('summary').textContent = meta.length
+    ? `Toutes les informations du fichier (${meta.length})`
+    : 'Le fichier ne contient aucune information';
+  details.hidden = false;
+}
+
+// Remplit le formulaire avec les valeurs actuelles du fichier
+function remplirFormulaire(el, meta) {
+  const valeurs = {};
+  for (const { id, cles } of CHAMPS) {
+    const trouve = meta.find((m) => m.fichier && cles.includes(m.cle.toLowerCase()));
+    valeurs[id] = trouve ? trouve.valeur : '';
+  }
+  el.origine = valeurs;
+  const form = el.querySelector('.video-form');
+  for (const { id } of CHAMPS) {
+    const champ = form.elements[id];
+    champ.value = id === 'creation_time' ? versChampDate(valeurs[id]) : valeurs[id];
+  }
+  form.hidden = false;
+}
+
+// Seuls les champs changés par rapport au fichier d'origine sont écrits
+function changementsDe(el) {
+  const form = el.querySelector('.video-form');
+  const out = {};
+  for (const { id } of CHAMPS) {
+    const brut = form.elements[id].value.trim();
+    const valeur = id === 'creation_time' ? depuisChampDate(brut) : brut;
+    const avant = id === 'creation_time' ? depuisChampDate(versChampDate(el.origine[id])) : el.origine[id];
+    if (valeur !== avant) out[id] = valeur;
+  }
+  return out;
+}
+
+function erreurVersTexte(el, err) {
+  console.error(err);
+  const memoire = /memory|OOM|abort|terminate/i.test(String(err?.message || err));
+  if (!(err instanceof ErreurVideo)) redemarrerFFmpeg();
+  pastille(el, 'Échec', 'erreur');
+  alerte(el, memoire
+    ? 'Pas assez de mémoire pour cette vidéo. Ferme d\'autres onglets ou essaie sur un ordinateur.'
+    : err instanceof ErreurVideo ? err.message : 'Une erreur est survenue. Recharge la page et réessaie.');
 }
 
 function ajouter(fichier) {
   const el = modele.content.firstElementChild.cloneNode(true);
+  el.nom = fichier.name;
   el.querySelector('.video-nom').textContent = fichier.name;
   el.querySelector('.video-detail').textContent = taille(fichier.size);
   liste.append(el);
@@ -276,67 +355,79 @@ function ajouter(fichier) {
   }
   if (fichier.size > TAILLE_MAX) {
     pastille(el, 'Trop lourde', 'erreur');
-    const a = el.querySelector('.video-alerte');
-    a.textContent = `Le navigateur ne peut pas traiter plus de ${taille(TAILLE_MAX)} par vidéo.`;
-    a.hidden = false;
+    alerte(el, `Le navigateur ne peut pas traiter plus de ${taille(TAILLE_MAX)} par vidéo.`);
     return;
   }
   pastille(el, 'En attente');
 
-  // Une vidéo à la fois : on les met dans une file
-  file = file.then(async () => {
+  // 1. Lecture des informations actuelles
+  enFile(async () => {
     if (!el.isConnected) return;
-    pastille(el, chargement ? 'Nettoyage…' : 'Préparation…', 'encours');
+    pastille(el, 'Lecture…', 'encours');
     try {
-      const { avant, reste, blob } = await nettoyer(fichier, ext);
-      if (!el.isConnected) return;
-      el.blob = blob;
-      el.nom = fichier.name;
-      el.url = URL.createObjectURL(blob);
-      const lien = el.querySelector('.bouton');
-      lien.addEventListener('click', (e) => {
-        if (nbCopies() === 1) return;
-        e.preventDefault();
-        if (lien.hasAttribute('aria-disabled')) return;
-        telechargerZip([el], `${sansExtension(el.nom)}-propre.zip`, lien);
-      });
-      majLien(el);
-      el.querySelector('.video-detail').textContent =
-        `${taille(fichier.size)} → ${taille(blob.size)} · ${avant.length ? 'nettoyée' : 'il n\'y avait rien à retirer'}`;
-      remplirTableau(el, avant, reste);
-      if (reste.length) {
-        pastille(el, 'Partiellement nettoyée', 'erreur');
-        const a = el.querySelector('.video-alerte');
-        a.textContent = `Attention : ${reste.length} information(s) n'ont pas pu être retirées (non barrées dans le détail).`;
-        a.hidden = false;
-      } else pastille(el, 'Nettoyée', 'ok');
-      afficherEtat('');
+      const meta = await analyser(fichier);
+      remplirTableau(el, meta);
+      remplirFormulaire(el, meta);
+      pastille(el, 'À modifier');
     } catch (err) {
-      console.error(err);
-      const memoire = /memory|OOM|abort|terminate/i.test(String(err?.message || err));
-      if (memoire || !(err instanceof Error) || !/^(Fichier illisible|Le nettoyage)/.test(err.message)) redemarrerFFmpeg();
-      pastille(el, 'Échec', 'erreur');
-      const a = el.querySelector('.video-alerte');
-      a.textContent = memoire
-        ? 'Pas assez de mémoire pour cette vidéo. Ferme d\'autres onglets ou essaie sur un ordinateur.'
-        : err?.message?.startsWith('Fichier illisible') || err?.message?.startsWith('Le nettoyage')
-          ? err.message
-          : 'Une erreur est survenue. Recharge la page et réessaie.';
-      a.hidden = false;
+      erreurVersTexte(el, err);
     }
-    majBoutons();
+  });
+
+  // 2. Enregistrement des changements
+  const form = el.querySelector('.video-form');
+  const bouton = form.querySelector('button[type="submit"]');
+  form.addEventListener('input', () => {
+    if (el.blob) pastille(el, 'Changements non appliqués');
+  });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (bouton.disabled) return;
+    const changements = changementsDe(el);
+    bouton.disabled = true;
+    alerte(el, '');
+    pastille(el, 'Enregistrement…', 'encours');
+    enFile(async () => {
+      try {
+        const { meta, blob } = await modifier(fichier, ext, changements);
+        if (!el.isConnected) return;
+        if (el.url) URL.revokeObjectURL(el.url);
+        el.blob = blob;
+        el.url = URL.createObjectURL(blob);
+        majLien(el);
+        remplirTableau(el, meta);
+        const n = Object.keys(changements).length;
+        el.querySelector('.video-detail').textContent =
+          `${taille(fichier.size)} · ${n ? `${n} information${n > 1 ? 's' : ''} modifiée${n > 1 ? 's' : ''}` : 'aucun changement'}`;
+        pastille(el, 'Prête', 'ok');
+      } catch (err) {
+        erreurVersTexte(el, err);
+      } finally {
+        bouton.disabled = false;
+        majBoutons();
+      }
+    });
+  });
+
+  el.querySelector('.bouton').addEventListener('click', (e) => {
+    if (nbCopies() === 1) return;
+    e.preventDefault();
+    const lien = e.currentTarget;
+    if (lien.hasAttribute('aria-disabled')) return;
+    telechargerZip([el], `${sansExtension(el.nom)}-modifiee.zip`, lien);
   });
 }
 
 function recevoir(fichiers) {
-  const liste = [...fichiers];
-  if (!liste.length) return;
+  const choisis = [...fichiers];
+  if (!choisis.length) return;
   if (!chargement) afficherEtat('Préparation de l\'outil (une trentaine de Mo à charger la première fois)…');
   chargerFFmpeg().then(() => afficherEtat(''), () => afficherEtat('Impossible de charger l\'outil. Vérifie ta connexion puis recharge la page.', true));
-  liste.forEach(ajouter);
+  choisis.forEach(ajouter);
 }
 
 // Choix par le bouton ou par glisser-déposer
+const depot = $('depot');
 $('choix').addEventListener('change', (e) => {
   recevoir(e.target.files);
   e.target.value = '';
@@ -359,7 +450,7 @@ window.addEventListener('drop', (e) => {
 $('tout-telecharger').addEventListener('click', (e) => {
   const bouton = e.currentTarget;
   if (bouton.hasAttribute('aria-disabled')) return;
-  telechargerZip([...elements].filter((el) => el.blob), 'videos-propres.zip', bouton);
+  telechargerZip([...elements].filter((el) => el.blob), 'videos-modifiees.zip', bouton);
 });
 
 $('vider').addEventListener('click', () => {

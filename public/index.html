@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nettoyeur vidéo — retire le GPS et les métadonnées de tes vidéos</title>
-  <meta name="description" content="Retire la position GPS, le modèle du téléphone et la date de tes vidéos, sans perte de qualité. Tout se passe dans ton navigateur : rien n'est envoyé.">
+  <title>Éditeur de métadonnées vidéo — titre, auteur, date, description</title>
+  <meta name="description" content="Modifie le titre, l'auteur, la date, le copyright et la description de tes vidéos, sans perte de qualité. Tout se passe dans ton navigateur : rien n'est envoyé.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M11 9l12 7-12 7z' fill='white'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css?v=dev">
 </head>
 <body>
   <main>
     <header>
-      <h1>Nettoyeur vidéo</h1>
-      <p class="intro">Retire de tes vidéos la <strong>position GPS</strong>, le modèle du téléphone, la date
-        de tournage et les autres informations cachées, avant de les partager.
+      <h1>Éditeur de métadonnées vidéo</h1>
+      <p class="intro">Consulte les informations cachées dans tes vidéos et modifie le <strong>titre</strong>,
+        l'auteur, la date, le copyright, la description et le commentaire.
         L'image et le son restent intacts.</p>
     </header>
 
@@ -31,7 +31,7 @@
         <input type="number" id="copies" min="1" max="50" value="1" inputmode="numeric">
         <button type="button" class="secondaire" id="plus" aria-label="Une copie de plus">+</button>
       </div>
-      <span class="copies-aide" id="copies-aide">Une seule copie nettoyée par vidéo.</span>
+      <span class="copies-aide" id="copies-aide">Une seule copie par vidéo.</span>
     </div>
 
     <p class="confiance">
@@ -53,14 +53,13 @@
     </section>
 
     <details class="faq">
-      <summary>Qu'est-ce qui est retiré ?</summary>
-      <p>Toutes les informations écrites dans le fichier en plus de l'image et du son : position GPS,
-        marque et modèle de l'appareil, dates, titre, commentaires, logiciel utilisé, chapitres, pistes
-        de données (où les iPhone rangent la position) et image de couverture.</p>
-      <p>Sont gardés : l'image, le son, les sous-titres et l'orientation de la vidéo. Rien n'est
-        réencodé, donc aucune perte de qualité, et la vidéo nettoyée pèse presque le même poids.</p>
-      <p>Ce que l'outil ne peut pas retirer : ce qui se voit ou s'entend <em>dans</em> la vidéo
-        (un panneau de rue, une voix…).</p>
+      <summary>Qu'est-ce qui est modifié ?</summary>
+      <p>Seulement les champs que tu changes dans le formulaire. Toutes les autres informations du
+        fichier sont gardées telles quelles. Vider un champ retire cette information du fichier.</p>
+      <p>Rien n'est réencodé : l'image, le son, les sous-titres et l'orientation restent identiques,
+        sans perte de qualité.</p>
+      <p>Selon le format, certains champs ne peuvent pas être enregistrés (par exemple dans les AVI) :
+        le tableau « Toutes les informations du fichier » montre ce qui a vraiment été écrit.</p>
     </details>
     <details class="faq">
       <summary>Y a-t-il une limite de taille ?</summary>
@@ -79,6 +78,17 @@
         <span class="pastille"></span>
         <a class="bouton" hidden>Télécharger</a>
       </div>
+      <form class="video-form" hidden>
+        <div class="champs">
+          <label>Titre <input name="title" type="text" maxlength="500"></label>
+          <label>Auteur <input name="artist" type="text" maxlength="500"></label>
+          <label>Date de création <input name="creation_time" type="datetime-local" step="1"></label>
+          <label>Copyright <input name="copyright" type="text" maxlength="500"></label>
+          <label class="large">Description <textarea name="description" rows="2" maxlength="2000"></textarea></label>
+          <label class="large">Commentaire <textarea name="comment" rows="2" maxlength="2000"></textarea></label>
+        </div>
+        <button type="submit" class="principal">Appliquer les changements</button>
+      </form>
       <details class="video-meta" hidden>
         <summary></summary>
         <table><tbody></tbody></table>
